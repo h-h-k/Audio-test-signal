@@ -195,5 +195,72 @@
                 <RadioButton android:id="@+id/rbRight" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:text="右声道" android:textColor="#E2E8F0" />
             </RadioGroup>
         </LinearLayout>
+
+        <!-- Startup Hardware Volume Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="#121722"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="启动自动校准手机媒体音量"
+                    android:textColor="#94A3B8"
+                    android:textSize="12sp" />
+                <Switch
+                    android:id="@+id/swAutoVolume"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:checked="true"
+                    android:text="启动自动设置"
+                    android:textColor="#E2E8F0" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvTargetVolume"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:text="80% (12 / 15 档)"
+                android:textColor="#F1F5F9"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvVolumeStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="每次启动程序后将自动设置手机媒体音量"
+                android:textColor="#06B6D4"
+                android:textSize="12sp" />
+
+            <SeekBar
+                android:id="@+id/sbTargetVolume"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+                <Button android:id="@+id/btnVol50" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:text="50%" />
+                <Button android:id="@+id/btnVol80" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:text="80%" />
+                <Button android:id="@+id/btnVol100" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:text="100%" />
+                <Button android:id="@+id/btnApplyVolNow" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1.3" android:text="立即应用" />
+            </LinearLayout>
+        </LinearLayout>
     </LinearLayout>
 </ScrollView>

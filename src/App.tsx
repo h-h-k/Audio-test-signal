@@ -18,6 +18,7 @@ import { PWAInstallModal } from './components/PWAInstallModal';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { useSineCalibrationEngine } from './hooks/useSineCalibrationEngine';
 import {
+  applyStartupCalibration,
   BUILTIN_PRESETS,
   CalibrationConfig,
   CalibrationPreset,
@@ -25,9 +26,11 @@ import {
   clampDbfs,
   clampDurationSec,
   clampFrequency,
+  clampVolumePercent,
   dbfsToLinear,
   dbfsToRmsRatio,
   DEFAULT_CONFIG,
+  DEFAULT_STARTUP_SETTINGS,
   DurationMode,
   estimateSpl,
   formatDuration,
@@ -38,24 +41,46 @@ import {
   MIN_DURATION_SEC,
   MIN_FREQ_HZ,
   parseSavedPresets,
+  StartupCalibrationSettings,
+  volumePercentToStep,
 } from './utils/audioMath';
 import { buildWavFilename, encodeSineWavBuffer } from './utils/wavEncoder';
 import { buildOfflineAppHtml } from './utils/offlineHtmlExporter';
 
 const PRESET_STORAGE_KEY = 'soundcal_custom_presets_v1';
 const CONFIG_STORAGE_KEY = 'soundcal_last_config_v1';
+const STARTUP_STORAGE_KEY = 'soundcal_startup_v1';
 
 const FREQ_QUICK_MARKS = [1000, 1250, 1500, 1750, 2000];
 const DBFS_QUICK_MARKS = [-40, -20, -12, -6, -3, 0];
 const DURATION_QUICK_MARKS = [1, 3, 5, 10, 30, 60];
 
 export default function App() {
+  const [startupSettings, setStartupSettings] = useState<StartupCalibrationSettings>(() => {
+    try {
+      const saved = localStorage.getItem(STARTUP_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          autoResetDbfsOnLaunch: parsed.autoResetDbfsOnLaunch !== false,
+          startupDbfs: clampDbfs(Number(parsed.startupDbfs)),
+          autoSetAndroidMediaVolume: parsed.autoSetAndroidMediaVolume !== false,
+          targetPhoneVolumePct: clampVolumePercent(Number(parsed.targetPhoneVolumePct)),
+        };
+      }
+    } catch {
+      // Ignore malformed startup settings
+    }
+    return DEFAULT_STARTUP_SETTINGS;
+  });
+
   const [config, setConfig] = useState<CalibrationConfig>(() => {
+    let base = DEFAULT_CONFIG;
     try {
       const saved = localStorage.getItem(CONFIG_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        return {
+        base = {
           frequencyHz: clampFrequency(Number(parsed.frequencyHz)),
           dbfs: clampDbfs(Number(parsed.dbfs)),
           durationSec: clampDurationSec(Number(parsed.durationSec)),
@@ -73,7 +98,22 @@ export default function App() {
     } catch {
       // Ignore malformed storage
     }
-    return DEFAULT_CONFIG;
+    let startup = DEFAULT_STARTUP_SETTINGS;
+    try {
+      const savedStartup = localStorage.getItem(STARTUP_STORAGE_KEY);
+      if (savedStartup) {
+        const p = JSON.parse(savedStartup);
+        startup = {
+          autoResetDbfsOnLaunch: p.autoResetDbfsOnLaunch !== false,
+          startupDbfs: clampDbfs(Number(p.startupDbfs)),
+          autoSetAndroidMediaVolume: p.autoSetAndroidMediaVolume !== false,
+          targetPhoneVolumePct: clampVolumePercent(Number(p.targetPhoneVolumePct)),
+        };
+      }
+    } catch {
+      // Ignore
+    }
+    return applyStartupCalibration(base, startup);
   });
 
   const [customPresets, setCustomPresets] = useState<CalibrationPreset[]>(() => {
@@ -104,6 +144,14 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [config]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STARTUP_STORAGE_KEY, JSON.stringify(startupSettings));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [startupSettings]);
 
   useEffect(() => {
     try {
@@ -855,6 +903,128 @@ export default function App() {
                   </div>
                 </div>
               </div>
+            </section>
+
+            {/* Startup Volume & Level Calibration Card */}
+            <section
+              aria-label="启动音量自动校准设置"
+              className="rounded-2xl border border-[#242D40] bg-[#121722] p-4 sm:p-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-xs font-semibold tracking-wider text-slate-300">
+                    每次启动自动校准音量 / 电平
+                  </h2>
+                  <p className="mt-0.5 text-[11px] text-slate-400">
+                    保证每次打开程序都从固定、一致的音量基准开始测试
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={startupSettings.autoResetDbfsOnLaunch}
+                  onClick={() =>
+                    setStartupSettings((prev) => ({
+                      ...prev,
+                      autoResetDbfsOnLaunch: !prev.autoResetDbfsOnLaunch,
+                    }))
+                  }
+                  className={`min-h-[38px] whitespace-nowrap shrink-0 rounded-lg border px-3 text-xs font-medium transition-colors ${
+                    startupSettings.autoResetDbfsOnLaunch
+                      ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-300'
+                      : 'border-[#242D40] bg-[#0B0E14] text-slate-400'
+                  }`}
+                >
+                  {startupSettings.autoResetDbfsOnLaunch ? '已开启启动归位' : '已关闭启动归位'}
+                </button>
+              </div>
+
+              {startupSettings.autoResetDbfsOnLaunch && (
+                <div className="mt-3 space-y-3 border-t border-[#1E293B] pt-3">
+                  <div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-300">启动固定数字电平 (dBFS)</span>
+                      <span className="font-mono-tabular font-semibold text-cyan-300">
+                        {startupSettings.startupDbfs.toFixed(1)} dBFS
+                      </span>
+                    </div>
+                    <div className="mt-2 grid grid-cols-5 gap-1.5">
+                      {[-40, -20, -12, -6, 0].map((val) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() =>
+                            setStartupSettings((prev) => ({
+                              ...prev,
+                              startupDbfs: val,
+                            }))
+                          }
+                          className={`font-mono-tabular min-h-[38px] whitespace-nowrap shrink-0 rounded-lg px-1 text-xs font-medium transition-colors ${
+                            Math.abs(startupSettings.startupDbfs - val) < 0.05
+                              ? 'bg-cyan-500 font-semibold text-slate-950'
+                              : 'border border-[#242D40] bg-[#0B0E14] text-slate-300 hover:border-cyan-500/40'
+                          }`}
+                        >
+                          {val === 0 ? '0 dB' : `${val}`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="border-t border-[#1E293B] pt-3">
+                    <div className="flex items-center justify-between text-xs">
+                      <label htmlFor="startup-phone-vol" className="text-slate-300">
+                        手机硬件媒体音量目标 (原生安卓 APK)
+                      </label>
+                      <span className="font-mono-tabular font-semibold text-slate-100">
+                        {startupSettings.targetPhoneVolumePct}% (约{' '}
+                        {volumePercentToStep(startupSettings.targetPhoneVolumePct, 15)} / 15 档)
+                      </span>
+                    </div>
+                    <input
+                      id="startup-phone-vol"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={startupSettings.targetPhoneVolumePct}
+                      onChange={(e) =>
+                        setStartupSettings((prev) => ({
+                          ...prev,
+                          targetPhoneVolumePct: clampVolumePercent(Number(e.target.value)),
+                        }))
+                      }
+                      className="cal-slider mt-1"
+                    />
+                    <div className="mt-1 grid grid-cols-4 gap-1.5">
+                      {[50, 75, 80, 100].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() =>
+                            setStartupSettings((prev) => ({
+                              ...prev,
+                              targetPhoneVolumePct: pct,
+                            }))
+                          }
+                          className={`font-mono-tabular min-h-[38px] whitespace-nowrap shrink-0 rounded-lg text-xs font-medium transition-colors ${
+                            startupSettings.targetPhoneVolumePct === pct
+                              ? 'bg-[#1E293B] text-cyan-300 border border-cyan-500/40'
+                              : 'border border-[#242D40] bg-[#0B0E14] text-slate-300'
+                          }`}
+                        >
+                          {pct}%
+                        </button>
+                      ))}
+                    </div>
+                    <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                      注：浏览器沙盒限制网页直接更改系统硬件音量；网页/离线 HTML 版每次启动会自动将数字电平复位为{' '}
+                      {startupSettings.startupDbfs.toFixed(1)} dBFS，原生安卓 APK（/android）则会在每次打开时自动将手机系统媒体音量调至{' '}
+                      {startupSettings.targetPhoneVolumePct}%。
+                    </p>
+                  </div>
+                </div>
+              )}
             </section>
           </div>
 

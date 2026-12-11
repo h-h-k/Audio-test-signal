@@ -81,7 +81,13 @@ export function buildOfflineAppHtml(): string {
   .grid5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 8px; }
   .grid5 button { padding: 0 4px; font-size: 12px; white-space: nowrap; }
   .grid6 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 6px; }
   .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; }
+  button.switch-on {
+    border-color: rgba(6, 182, 212, 0.5);
+    background: rgba(6, 182, 212, 0.15);
+    color: #67E8F9;
+  }
   @media (min-width: 640px) {
     .grid6 { grid-template-columns: repeat(6, 1fr); }
   }
@@ -213,6 +219,35 @@ export function buildOfflineAppHtml(): string {
       </div>
     </div>
   </section>
+
+  <section class="card" aria-label="启动音量自动校准设置">
+    <div class="row">
+      <div>
+        <div class="label" style="color:#CBD5E1;">每次启动自动校准音量 / 电平</div>
+        <div class="sub-meta">保证每次打开程序都从固定、一致的音量基准开始测试</div>
+      </div>
+      <button type="button" id="autoStartupBtn" role="switch" aria-checked="true" class="switch-on">已开启启动归位</button>
+    </div>
+    <div id="startupConfigBox" style="margin-top:12px; border-top:1px solid #1E293B; padding-top:12px;">
+      <div class="row">
+        <span class="label">启动固定数字电平 (dBFS)</span>
+        <span class="mono" style="font-size:13px;font-weight:700;color:#67E8F9;" id="startupDbVal">-20.0 dBFS</span>
+      </div>
+      <div class="grid5" id="startupDbQuick"></div>
+
+      <div style="margin-top:12px; border-top:1px solid #1E293B; padding-top:12px;">
+        <div class="row">
+          <label for="startupVolSlider" class="label">手机硬件媒体音量目标 (原生安卓 APK)</label>
+          <span class="mono" style="font-size:13px;font-weight:700;" id="startupVolVal">80% (约 12 / 15 档)</span>
+        </div>
+        <input type="range" id="startupVolSlider" min="0" max="100" step="5" value="80" />
+        <div class="grid4" id="startupVolQuick"></div>
+        <div class="sub-meta" id="startupNote">
+          注：浏览器沙盒限制网页直接更改系统硬件音量；离线 HTML 版每次启动会自动将数字电平复位为 -20.0 dBFS，原生安卓 APK（/android）则会在每次打开时自动将手机系统媒体音量调至 80%。
+        </div>
+      </div>
+    </div>
+  </section>
 </main>
 
 <div class="sticky-bar">
@@ -225,26 +260,14 @@ export function buildOfflineAppHtml(): string {
 
 <script>
 (function () {
-  const state = {
-    freq: 1000,
-    dbfs: -20.0,
-    dur: 5.0,
-    mode: "timed",
-    channel: "stereo",
-    fadeMs: 15,
-    playing: false,
-  };
-
-  let audioCtx = null;
-  let activeNodes = null;
-  let timerId = null;
-  let rafId = 0;
-  let wakeLock = null;
+  const STARTUP_KEY = "soundcal_offline_startup_v1";
+  const LAST_KEY = "soundcal_offline_last_v1";
 
   const $ = (id) => document.getElementById(id);
   const clampFreq = (v) => Math.round(Math.min(2000, Math.max(1000, Number.isFinite(v) ? v : 1000)));
   const clampDb = (v) => Math.round(Math.min(0, Math.max(-60, Number.isFinite(v) ? v : -20)) * 10) / 10;
   const clampDur = (v) => Math.round(Math.min(300, Math.max(0.5, Number.isFinite(v) ? v : 5)) * 10) / 10;
+  const clampVol = (v) => Math.round(Math.min(100, Math.max(0, Number.isFinite(v) ? v : 80)));
   const dbToLin = (db) => Math.pow(10, clampDb(db) / 20);
   const fmtTime = (sec) => {
     const s = Math.max(0, sec);
@@ -252,6 +275,67 @@ export function buildOfflineAppHtml(): string {
     const r = s - m * 60;
     return String(m).padStart(2, "0") + ":" + r.toFixed(1).padStart(4, "0");
   };
+
+  let startup = { autoResetDbfsOnLaunch: true, startupDbfs: -20.0, targetPhoneVolumePct: 80 };
+  try {
+    const rawStartup = localStorage.getItem(STARTUP_KEY);
+    if (rawStartup) {
+      const p = JSON.parse(rawStartup);
+      startup = {
+        autoResetDbfsOnLaunch: p.autoResetDbfsOnLaunch !== false,
+        startupDbfs: clampDb(Number(p.startupDbfs)),
+        targetPhoneVolumePct: clampVol(Number(p.targetPhoneVolumePct)),
+      };
+    }
+  } catch (e) {}
+
+  let initial = { freq: 1000, dbfs: -20.0, dur: 5.0, mode: "timed", channel: "stereo" };
+  try {
+    const rawLast = localStorage.getItem(LAST_KEY);
+    if (rawLast) {
+      const p = JSON.parse(rawLast);
+      initial = {
+        freq: clampFreq(Number(p.freq)),
+        dbfs: clampDb(Number(p.dbfs)),
+        dur: clampDur(Number(p.dur)),
+        mode: p.mode === "continuous" ? "continuous" : "timed",
+        channel: p.channel === "left" || p.channel === "right" ? p.channel : "stereo",
+      };
+    }
+  } catch (e) {}
+
+  if (startup.autoResetDbfsOnLaunch) {
+    initial.dbfs = startup.startupDbfs;
+  }
+
+  const state = {
+    freq: initial.freq,
+    dbfs: initial.dbfs,
+    dur: initial.dur,
+    mode: initial.mode,
+    channel: initial.channel,
+    fadeMs: 15,
+    playing: false,
+  };
+
+  function persistAll() {
+    try {
+      localStorage.setItem(STARTUP_KEY, JSON.stringify(startup));
+      localStorage.setItem(LAST_KEY, JSON.stringify({
+        freq: state.freq,
+        dbfs: state.dbfs,
+        dur: state.dur,
+        mode: state.mode,
+        channel: state.channel,
+      }));
+    } catch (e) {}
+  }
+
+  let audioCtx = null;
+  let activeNodes = null;
+  let timerId = null;
+  let rafId = 0;
+  let wakeLock = null;
 
   function drawScope() {
     const canvas = $("scopeCanvas");
@@ -336,6 +420,28 @@ export function buildOfflineAppHtml(): string {
       b.className = b.dataset.ch === state.channel ? "active" : "";
     });
 
+    const autoBtn = $("autoStartupBtn");
+    autoBtn.setAttribute("aria-checked", startup.autoResetDbfsOnLaunch ? "true" : "false");
+    autoBtn.className = startup.autoResetDbfsOnLaunch ? "switch-on" : "";
+    autoBtn.textContent = startup.autoResetDbfsOnLaunch ? "已开启启动归位" : "已关闭启动归位";
+    $("startupConfigBox").style.display = startup.autoResetDbfsOnLaunch ? "block" : "none";
+    $("startupDbVal").textContent = startup.startupDbfs.toFixed(1) + " dBFS";
+    document.querySelectorAll("#startupDbQuick button").forEach((b) => {
+      b.className = Math.abs(Number(b.dataset.sdb) - startup.startupDbfs) < 0.05 ? "active mono" : "mono";
+    });
+    const approxStep = Math.round((startup.targetPhoneVolumePct / 100) * 15);
+    $("startupVolVal").textContent = startup.targetPhoneVolumePct + "% (约 " + approxStep + " / 15 档)";
+    $("startupVolSlider").value = startup.targetPhoneVolumePct;
+    document.querySelectorAll("#startupVolQuick button").forEach((b) => {
+      b.className = Number(b.dataset.vol) === startup.targetPhoneVolumePct ? "active mono" : "mono";
+    });
+    $("startupNote").textContent =
+      "注：浏览器沙盒限制网页直接更改系统硬件音量；离线 HTML 版每次启动会自动将数字电平复位为 " +
+      startup.startupDbfs.toFixed(1) +
+      " dBFS，原生安卓 APK（/android）则会在每次打开时自动将手机系统媒体音量调至 " +
+      startup.targetPhoneVolumePct +
+      "%。";
+
     if (!state.playing) {
       $("timerDisplay").textContent = state.mode === "continuous" ? "00:00.0" : fmtTime(state.dur);
       $("statusText").textContent = "待机就绪 · 点击开始发声";
@@ -356,6 +462,7 @@ export function buildOfflineAppHtml(): string {
       activeNodes.rGain.gain.setTargetAtTime(state.channel === "left" ? 0 : 1, now, 0.012);
     }
 
+    persistAll();
     drawScope();
   }
 
@@ -494,6 +601,20 @@ export function buildOfflineAppHtml(): string {
     b.onclick = () => { state.dur = d; renderUI(); };
     $("durQuick").appendChild(b);
   });
+  [-40, -20, -12, -6, 0].forEach((sdb) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.dataset.sdb = sdb; b.textContent = sdb === 0 ? "0 dB" : String(sdb);
+    b.onclick = () => { startup.startupDbfs = sdb; renderUI(); };
+    $("startupDbQuick").appendChild(b);
+  });
+  [50, 75, 80, 100].forEach((vol) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.dataset.vol = vol; b.textContent = vol + "%";
+    b.onclick = () => { startup.targetPhoneVolumePct = vol; renderUI(); };
+    $("startupVolQuick").appendChild(b);
+  });
+  $("autoStartupBtn").onclick = () => { startup.autoResetDbfsOnLaunch = !startup.autoResetDbfsOnLaunch; renderUI(); };
+  $("startupVolSlider").oninput = (e) => { startup.targetPhoneVolumePct = clampVol(Number(e.target.value)); renderUI(); };
 
   $("freqMinus10").onclick = () => { state.freq = clampFreq(state.freq - 10); renderUI(); };
   $("freqPlus10").onclick = () => { state.freq = clampFreq(state.freq + 10); renderUI(); };

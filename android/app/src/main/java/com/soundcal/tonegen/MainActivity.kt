@@ -1,5 +1,7 @@
 package com.soundcal.tonegen
 
+import android.content.Context
+import android.media.AudioManager
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Button
@@ -9,11 +11,13 @@ import android.widget.Switch
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import java.util.Locale
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
     private val engine = SineAudioEngine(sampleRate = 48000)
 
+    private lateinit var audioManager: AudioManager
     private lateinit var tvStatus: TextView
     private lateinit var tvTimer: TextView
     private lateinit var tvFreqValue: TextView
@@ -26,9 +30,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rgChannel: RadioGroup
     private lateinit var btnPlayStop: Button
 
+    private lateinit var swAutoVolume: Switch
+    private lateinit var sbTargetVolume: SeekBar
+    private lateinit var tvTargetVolume: TextView
+    private lateinit var tvVolumeStatus: TextView
+
+    private var autoVolumeEnabled: Boolean = true
+    private var targetVolumePercent: Int = 80
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
         tvStatus = findViewById(R.id.tvStatus)
         tvTimer = findViewById(R.id.tvTimer)
@@ -42,8 +56,58 @@ class MainActivity : AppCompatActivity() {
         rgChannel = findViewById(R.id.rgChannel)
         btnPlayStop = findViewById(R.id.btnPlayStop)
 
+        swAutoVolume = findViewById(R.id.swAutoVolume)
+        sbTargetVolume = findViewById(R.id.sbTargetVolume)
+        tvTargetVolume = findViewById(R.id.tvTargetVolume)
+        tvVolumeStatus = findViewById(R.id.tvVolumeStatus)
+
+        loadVolumePreferences()
         setupControls()
         syncReadouts()
+
+        if (autoVolumeEnabled) {
+            applySystemMediaVolume(targetVolumePercent, isStartup = true)
+        } else {
+            updateVolumeReadout("启动自动调节已关闭，当前保留系统原有媒体音量")
+        }
+    }
+
+    private fun loadVolumePreferences() {
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        autoVolumeEnabled = prefs.getBoolean(KEY_AUTO_VOLUME, true)
+        targetVolumePercent = prefs.getInt(KEY_TARGET_VOLUME_PCT, 80).coerceIn(0, 100)
+    }
+
+    private fun saveVolumePreferences() {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_AUTO_VOLUME, autoVolumeEnabled)
+            .putInt(KEY_TARGET_VOLUME_PCT, targetVolumePercent)
+            .apply()
+    }
+
+    private fun applySystemMediaVolume(percent: Int, isStartup: Boolean) {
+        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val clampedPct = percent.coerceIn(0, 100)
+        val targetStep = ((clampedPct / 100.0) * maxVol).roundToInt().coerceIn(0, maxVol)
+        try {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
+            val prefix = if (isStartup) "启动已自动将手机媒体音量设为" else "已将手机媒体音量设为"
+            updateVolumeReadout(
+                String.format(Locale.US, "%s %d%% (%d / %d 档)", prefix, clampedPct, targetStep, maxVol)
+            )
+        } catch (_: SecurityException) {
+            updateVolumeReadout("系统勿扰策略限制将媒体音量设为静音，请调整为 > 0% 或关闭勿扰")
+        }
+    }
+
+    private fun updateVolumeReadout(statusMessage: String? = null) {
+        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val step = ((targetVolumePercent / 100.0) * maxVol).roundToInt().coerceIn(0, maxVol)
+        tvTargetVolume.text = String.format(Locale.US, "%d%% (%d / %d 档)", targetVolumePercent, step, maxVol)
+        if (statusMessage != null) {
+            tvVolumeStatus.text = statusMessage
+        }
     }
 
     private fun setupControls() {
@@ -107,6 +171,38 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        // Startup Phone Hardware Volume Calibration
+        swAutoVolume.isChecked = autoVolumeEnabled
+        swAutoVolume.setOnCheckedChangeListener { _, isChecked ->
+            autoVolumeEnabled = isChecked
+            saveVolumePreferences()
+            updateVolumeReadout(
+                if (isChecked) "下次启动将自动调节手机媒体音量至 $targetVolumePercent%"
+                else "启动自动调节已关闭"
+            )
+        }
+
+        sbTargetVolume.max = 100
+        sbTargetVolume.progress = targetVolumePercent
+        sbTargetVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    targetVolumePercent = progress.coerceIn(0, 100)
+                    saveVolumePreferences()
+                    updateVolumeReadout("已保存启动目标音量：$targetVolumePercent%（点击立即应用或下次启动生效）")
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        findViewById<Button>(R.id.btnVol50).setOnClickListener { setTargetVolumePct(50) }
+        findViewById<Button>(R.id.btnVol80).setOnClickListener { setTargetVolumePct(80) }
+        findViewById<Button>(R.id.btnVol100).setOnClickListener { setTargetVolumePct(100) }
+        findViewById<Button>(R.id.btnApplyVolNow).setOnClickListener {
+            applySystemMediaVolume(targetVolumePercent, isStartup = false)
+        }
+
         btnPlayStop.setOnClickListener {
             if (engine.isRunning) {
                 stopPlayback()
@@ -114,6 +210,13 @@ class MainActivity : AppCompatActivity() {
                 startPlayback()
             }
         }
+    }
+
+    private fun setTargetVolumePct(pct: Int) {
+        targetVolumePercent = pct.coerceIn(0, 100)
+        sbTargetVolume.progress = targetVolumePercent
+        saveVolumePreferences()
+        applySystemMediaVolume(targetVolumePercent, isStartup = false)
     }
 
     private fun setFreq(hz: Int) {
@@ -182,5 +285,11 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         engine.stop()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "soundcal_prefs"
+        private const val KEY_AUTO_VOLUME = "auto_volume_enabled"
+        private const val KEY_TARGET_VOLUME_PCT = "target_volume_pct"
     }
 }

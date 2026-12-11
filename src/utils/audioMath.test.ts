@@ -1,16 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyStartupCalibration,
   clampDbfs,
   clampDurationSec,
   clampFrequency,
+  clampVolumePercent,
   dbfsToLinear,
   dbfsToRmsRatio,
+  DEFAULT_CONFIG,
   estimateSpl,
   formatDuration,
   generateSinePreviewPoints,
   linearToDbfs,
   parseSavedPresets,
+  volumePercentToStep,
 } from './audioMath';
 
 test('frequency clamping stays strictly within 1000-2000 Hz', () => {
@@ -78,4 +82,30 @@ test('parseSavedPresets sanitizes invalid entries and clamps out-of-range fields
   assert.equal(parsed[0].dbfs, 0);
   assert.equal(parsed[0].durationSec, 0.5);
   assert.equal(parsed[0].channelMode, 'left');
+});
+
+test('startup volume helpers clamp percentages, convert steps, and reset launch dBFS', () => {
+  assert.equal(clampVolumePercent(-10), 0);
+  assert.equal(clampVolumePercent(80.4), 80);
+  assert.equal(clampVolumePercent(150), 100);
+  assert.equal(volumePercentToStep(80, 15), 12);
+  assert.equal(volumePercentToStep(100, 15), 15);
+  assert.equal(volumePercentToStep(0, 15), 0);
+
+  const modified = { ...DEFAULT_CONFIG, dbfs: -3.0 };
+  const reset = applyStartupCalibration(modified, {
+    autoResetDbfsOnLaunch: true,
+    startupDbfs: -12.0,
+    autoSetAndroidMediaVolume: true,
+    targetPhoneVolumePct: 80,
+  });
+  assert.equal(reset.dbfs, -12.0);
+
+  const preserved = applyStartupCalibration(modified, {
+    autoResetDbfsOnLaunch: false,
+    startupDbfs: -12.0,
+    autoSetAndroidMediaVolume: true,
+    targetPhoneVolumePct: 80,
+  });
+  assert.equal(preserved.dbfs, -3.0);
 });

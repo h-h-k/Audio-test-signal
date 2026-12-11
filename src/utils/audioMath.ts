@@ -187,3 +187,41 @@ export function parseSavedPresets(raw: string | null): CalibrationPreset[] {
     return [];
   }
 }
+
+export interface StartupCalibrationSettings {
+  autoResetDbfsOnLaunch: boolean;
+  startupDbfs: number;
+  autoSetAndroidMediaVolume: boolean;
+  targetPhoneVolumePct: number;
+}
+
+export const DEFAULT_STARTUP_SETTINGS: StartupCalibrationSettings = {
+  autoResetDbfsOnLaunch: true,
+  startupDbfs: -20.0,
+  autoSetAndroidMediaVolume: true,
+  targetPhoneVolumePct: 80,
+};
+
+export function clampVolumePercent(pct: number): number {
+  if (!Number.isFinite(pct)) return DEFAULT_STARTUP_SETTINGS.targetPhoneVolumePct;
+  return Math.round(Math.min(100, Math.max(0, pct)));
+}
+
+export function volumePercentToStep(pct: number, maxSteps: number): number {
+  const safeMax = Math.max(1, Math.round(Number.isFinite(maxSteps) ? maxSteps : 15));
+  return Math.round((clampVolumePercent(pct) / 100) * safeMax);
+}
+
+export function applyStartupCalibration(
+  baseConfig: CalibrationConfig,
+  startup: StartupCalibrationSettings,
+): CalibrationConfig {
+  if (!startup.autoResetDbfsOnLaunch) {
+    return baseConfig;
+  }
+  return {
+    ...baseConfig,
+    dbfs: clampDbfs(startup.startupDbfs),
+  };
+}
+
